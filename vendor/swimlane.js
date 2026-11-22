@@ -2024,7 +2024,7 @@ function renderTo(target, code){
 }
 
 return {
-  VERSION: '1.4.0',
+  VERSION: '1.4.1',
   SHAPES,
   LINK_STYLES,
   LINK_COLOR,
