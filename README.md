@@ -104,13 +104,24 @@ swimlane
   図そのものの配色は、保存物の見た目が変わらないよう固定にしています。
 - **往復できる記法** — `lane=` `phase=` のような名前付き属性なので、項目が増えても古いファイルをそのまま読み込めます。
 
+## 関連するもの
+
+同じ `.swim` 記法を使う仲間がいます。**図を描く部分（エンジン）は全部同じ**なので、
+ここで書き出した `.swim` は、どれでもそのまま読めます。
+
+| | |
+|---|---|
+| [Swimlane Diagram Preview（VS Code 拡張）](https://marketplace.visualstudio.com/items?itemName=tossie85.swimlane-diagram-preview) | Markdown の ` ```swimlane ` ブロックを、標準プレビューでそのまま図にする拡張。HTML への書き出しや、図だけを SVG / PNG で保存することもできます |
+| [Swimlane GUI Studio（Web 版）](https://tossie85.site/tools/swimlane-gui-studio.html) | この拡張と同じものがブラウザで動きます。入れずに試したいときや、人に見せたいときに |
+| [swimlane-diagram](https://www.npmjs.com/package/swimlane-diagram)（[GitHub](https://github.com/Tossie85/swimlane-diagram)） | 図を描いている**描画エンジン本体**。依存ゼロの1ファイルで、自分のサイトやビルドに組み込めます（npm / CDN） |
+
 ## 開発
 
 依存パッケージはありません。クローンすればそのまま動きます。
 
 ```
 npm run build     # media/ に Webview 用の HTML とエンジンを生成する
-npm test          # 生成物が拡張として成立しているかを10件の観点で検める
+npm test          # 生成物が拡張として成立しているかを11件の観点で検める
 npm run preview   # VS Code なしでブラウザから見られるコピーを作る
 ```
 

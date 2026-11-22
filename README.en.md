@@ -108,13 +108,24 @@ After installing, open it in any of these ways.
 - **Round-trip notation** — attributes are named (`lane=`, `phase=`), so older files still load
   after new attributes are added.
 
+## Related projects
+
+They all share the same `.swim` notation and **the same rendering engine**, so anything you
+export here is read by any of them.
+
+| | |
+|---|---|
+| [Swimlane Diagram Preview (VS Code extension)](https://marketplace.visualstudio.com/items?itemName=tossie85.swimlane-diagram-preview) | Turns ` ```swimlane ` blocks into diagrams in the built-in Markdown preview. It can also export the document to HTML, or the diagrams to SVG / PNG |
+| [Swimlane GUI Studio (web)](https://tossie85.site/tools/swimlane-gui-studio.html) | The same tool as this extension, in a browser — for trying it without installing, or for showing someone |
+| [swimlane-diagram](https://www.npmjs.com/package/swimlane-diagram) ([GitHub](https://github.com/Tossie85/swimlane-diagram)) | The rendering engine itself — one dependency-free file you can drop into your own site or build (npm / CDN) |
+
 ## Development
 
 No dependencies. Clone it and it runs.
 
 ```
 npm run build     # generates the webview HTML and the engine into media/
-npm test          # checks the generated files hold together as an extension (10 checks)
+npm test          # checks the generated files hold together as an extension (11 checks)
 npm run preview   # makes a copy you can open in a browser without VS Code
 ```
 
