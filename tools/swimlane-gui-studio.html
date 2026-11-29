@@ -308,7 +308,18 @@
     font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.7px;
     color:var(--accent-ink); margin-bottom:10px; display:flex; align-items:center; gap:6px;
   }
-  .card-title::before{ content:""; width:6px; height:6px; border-radius:50%; background:var(--amber); }
+  .card-title::before{ content:""; width:6px; height:6px; border-radius:50%; background:var(--amber); flex:none; }
+
+  /* ---- 左パネルのカードを畳む ----
+     カードは「追加フォーム＋一覧」で縦に長い。方向や図のタイトルのように
+     最初しか触らないものまで場所を取っていたので、見出しを押すと中身を畳める。
+     見た目は一覧のグループ（.group-head）の畳み方に合わせる。 */
+  .card-title{ cursor:pointer; user-select:none; }
+  .card-title:hover{ opacity:.78; }
+  .card-title:focus-visible{ outline:2px solid var(--accent-ink, #2C7BE5); outline-offset:2px; border-radius:4px; }
+  .card-caret{ margin-left:auto; font-size:10px; flex:none; width:10px; text-align:center; }
+  .card.collapsed > :not(.card-title){ display:none; }
+  .card.collapsed > .card-title{ margin-bottom:0; }
   .row{ display:flex; gap:8px; margin-bottom:8px; }
   .row > *{ flex:1; min-width:0; }
   .field label{
@@ -1210,6 +1221,67 @@ function colorPresets(targetId, list){
     `</div>`;
 }
 
+/* ============ 左パネルのカードを畳む ============
+   畳んだかどうかは DOM ではなく Set に持つ。MGS は図の種類を変えるたびに
+   カードを作り直すので、DOM に付けた印だけだと切り替えで消えてしまう。
+   キーは「種類 + 見出しの文字」。見出しの文言を直すと畳んだ状態は戻るが、
+   保存しているものではないので害は無い（開いた状態が既定）。
+   編集フォームがそのカードの中にあるとき、畳んだままだと操作できないので、
+   編集を始めるときは expandCardOf() で開く。 */
+const cardCollapse = new Set();
+
+function setCardCollapsed(card, isCollapsed){
+  const title = card.querySelector(':scope > .card-title');
+  const caret = title && title.querySelector('.card-caret');
+  if(caret) caret.textContent = isCollapsed ? '\u25b8' : '\u25be';
+  if(title) title.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+  card.classList.toggle('collapsed', isCollapsed);
+}
+
+/* 畳める状態にする。すでに仕掛けたカードは素通りするので、何度呼んでもよい */
+function setupCardCollapse(scope, prefix){
+  if(!scope) return;
+  scope.querySelectorAll('.card').forEach(card=>{
+    const title = card.querySelector(':scope > .card-title');
+    if(!title) return;
+    if(!title.dataset.collapsible){
+      title.dataset.collapsible = '1';
+      const caret = document.createElement('span');
+      caret.className = 'card-caret';
+      title.appendChild(caret);
+      title.setAttribute('role', 'button');
+      title.setAttribute('tabindex', '0');
+      const toggle = ()=>{
+        const key = card.dataset.cardKey;
+        const next = !cardCollapse.has(key);
+        if(next) cardCollapse.add(key); else cardCollapse.delete(key);
+        setCardCollapsed(card, next);
+      };
+      title.addEventListener('click', toggle);
+      title.addEventListener('keydown', ev=>{
+        if(ev.key === 'Enter' || ev.key === ' '){ ev.preventDefault(); toggle(); }
+      });
+    }
+    // 見出しの文字をキーにする。キャレットの分は textContent から外す
+    const caretEl = title.querySelector('.card-caret');
+    const name = [...title.childNodes]
+      .filter(n=> n !== caretEl)
+      .map(n=> n.textContent || '')
+      .join('')
+      .trim();
+    card.dataset.cardKey = (prefix || '') + '\u001f' + name;
+    setCardCollapsed(card, cardCollapse.has(card.dataset.cardKey));
+  });
+}
+
+/* その要素が畳まれたカードの中にあれば開く（編集を始めるとき用） */
+function expandCardOf(el){
+  const card = el && el.closest && el.closest('.card');
+  if(!card || !card.classList.contains('collapsed')) return;
+  cardCollapse.delete(card.dataset.cardKey);
+  setCardCollapsed(card, false);
+}
+
 function renderBuilder(){
   const panel = document.getElementById('builderPanel');
   panel.innerHTML = `
@@ -1393,6 +1465,7 @@ function submitLane(){
   resetLaneForm(); refreshLists(); regenerateCode();
 }
 function fillLaneForm(l){
+  expandCardOf(document.getElementById('slLaneCancel'));   // 畳んだカードの中だと編集できない
   document.getElementById('slLaneId').value = l.id;
   document.getElementById('slLaneLabel').value = l.label;
   const c = document.getElementById('slLaneColor');
@@ -1430,6 +1503,7 @@ function submitPhase(){
   resetPhaseForm(); refreshLists(); regenerateCode();
 }
 function fillPhaseForm(p){
+  expandCardOf(document.getElementById('slPhaseCancel'));   // 畳んだカードの中だと編集できない
   document.getElementById('slPhaseId').value = p.id;
   document.getElementById('slPhaseLabel').value = p.label;
   document.getElementById('slAddPhase').textContent = '✓ フェーズを更新';
@@ -1474,6 +1548,7 @@ function submitNode(){
   resetNodeForm(); refreshLists(); regenerateCode();
 }
 function fillNodeForm(n){
+  expandCardOf(document.getElementById('slNodeCancel'));   // 畳んだカードの中だと編集できない
   document.getElementById('slNodeId').value = n.id;
   document.getElementById('slNodeLabel').value = n.label;
   document.getElementById('slNodeLane').value = n.laneId || '';
@@ -1540,6 +1615,7 @@ function submitLink(){
   resetLinkForm(); refreshLists(); regenerateCode();
 }
 function fillLinkForm(e){
+  expandCardOf(document.getElementById('slLinkCancel'));   // 畳んだカードの中だと編集できない
   document.getElementById('slLinkFrom').value = e.from;
   document.getElementById('slLinkTo').value = e.to;
   document.getElementById('slLinkLabel').value = e.label || '';
@@ -2168,6 +2244,7 @@ new MutationObserver(()=>applyCanvasBg())
 /* ============ 初期化 ============ */
 applyCanvasBg();
 renderBuilder();
+setupCardCollapse(document.getElementById('builderPanel'), 'swimlane');
 loadSample();
 </script>
 <script src="../assets/tools-nav.js"></script>
