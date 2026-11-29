@@ -21,9 +21,9 @@ swimlane
     title "受注から入金までの流れ"
     direction TB
 
-    lane sales "営業" #FFF1E0
-    lane back "業務" #E6EFFC
-    lane ware "倉庫" #E7F6EC
+    lane sales "営業" color=#FFF1E0
+    lane back "業務" color=#E6EFFC
+    lane ware "倉庫" color=#E7F6EC
 
     phase p1 "受付"
     phase p2 "出荷"
@@ -84,6 +84,8 @@ swimlane
 - 色の指定には **`↩ 戻す`**（ひとつ前の色に戻す）と **`既定に戻す`**（色の指定をやめる）があります。
 - ヘッダーの **キャンバス** でプレビューの地の色を選べます（自動 / 明るい / 暗い / 任意の色）。
   「自動」はエディタのテーマに追従します。この設定は保存物には含まれません。
+- 記法（`lane` / `phase` / `node` / 接続の書き方、`shape=` と `color=` に書ける値）は、
+  ヘッダーの **`❓`** に一覧があります。コードを直接書くときはそちらを見てください。
 
 ## Markdown に貼り付ける
 

@@ -22,9 +22,9 @@ swimlane
     title "From order to payment"
     direction TB
 
-    lane sales "Sales" #FFF1E0
-    lane back "Back office" #E6EFFC
-    lane ware "Warehouse" #E7F6EC
+    lane sales "Sales" color=#FFF1E0
+    lane back "Back office" color=#E6EFFC
+    lane ware "Warehouse" color=#E7F6EC
 
     phase p1 "Intake"
     phase p2 "Fulfillment"
@@ -86,6 +86,8 @@ After installing, open it in any of these ways.
 - Colors have **`↩ 戻す`** (back to the previous color) and **`既定に戻す`** (drop the color).
 - The **canvas** control in the header sets the background of the preview (auto / light / dark / a
   color of your choice). "Auto" follows the editor theme. It is not part of what you save.
+- The **`❓`** button in the header holds the full notation: `lane`, `phase`, `node` and links,
+  with the values `shape=` and `color=` accept. Read it when you write the code by hand.
 
 ## Pasting into Markdown
 

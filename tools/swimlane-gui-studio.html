@@ -452,6 +452,14 @@
   .modal-body a{ color:var(--link); }
   .modal-body h3{ font-size:12.5px; color:var(--text-strong); margin:16px 0 6px; }
   .modal-body h3:first-child{ margin-top:0; }
+  .modal-body h4{ font-size:12px; color:var(--text-strong); margin:14px 0 4px; }
+  .modal-body table{ width:100%; border-collapse:collapse; margin:6px 0 8px; font-size:11.5px; line-height:1.6; }
+  .modal-body th, .modal-body td{
+    border:1px solid var(--border-soft); padding:4px 7px; text-align:left; vertical-align:top;
+    overflow-wrap:anywhere;
+  }
+  .modal-body th{ background:var(--surface-subtle); color:var(--text-strong); font-weight:700; }
+  .modal-body td:first-child{ width:34%; }
   .credit-item{ background:var(--surface-note); border:1px solid var(--border-soft); border-radius:8px; padding:10px 12px; }
   .credit-name{ font-weight:700; color:var(--text-strong); font-size:12.5px; }
   .credit-detail{ margin-top:4px; font-size:11.5px; color:var(--text-soft); }
@@ -569,14 +577,83 @@
     title "受注フロー"
     direction LR
 
-    lane sales "営業部" #FFF9C4
+    lane sales "営業部" color=#FFF9C4
     phase p1 "受付"
 
     node n1 "申込を受ける" lane=sales phase=p1 shape=start
     node n2 "内容を確認"   lane=sales phase=p1
 
     n1 -&gt; n2 "確認依頼"</pre>
-      <p><code>lane=</code> や <code>phase=</code> のような名前付き属性にしているため、後から項目を増やしても古いファイルをそのまま読み込めます。<code>direction</code> は <code>LR</code>（左から右）と <code>TB</code>（上から下）が指定でき、<code>TD</code> は <code>TB</code> と同じ扱いです。2行目以降のインデントは Mermaid の記法にならった見た目上の調整で、あってもなくても図の内容には影響しません。</p>
+      <p>1行に1つの要素を書きます。行の前後の空白は無視され、<code>#</code> で始まる行はコメントです。<code>lane=</code> や <code>phase=</code> のような名前付き属性にしているため、後から項目を増やしても古いファイルをそのまま読み込めます。2行目以降のインデントは Mermaid の記法にならった見た目上の調整で、あってもなくても図の内容には影響しません。属性の値は空白で区切って読むので、値そのものの中に空白は入れられません。</p>
+      <table>
+        <tr><th>行</th><th>意味</th></tr>
+        <tr><td><code>swimlane</code></td><td>先頭行の目印。無くても読めます</td></tr>
+        <tr><td><code>title "受注フロー"</code></td><td>図のタイトル（省略可）</td></tr>
+        <tr><td><code>direction LR</code></td><td>図の向き。<code>LR</code>（左から右）か <code>TB</code>（上から下）。<code>TD</code> は <code>TB</code> と同じ扱いで、省略すると <code>TB</code></td></tr>
+      </table>
+
+      <h4>lane（レーン＝誰が）</h4>
+      <pre>lane &lt;id&gt; "&lt;ラベル&gt;" [color=&lt;色&gt;]</pre>
+      <table>
+        <tr><th>項目</th><th>説明</th></tr>
+        <tr><td><code>&lt;id&gt;</code></td><td>レーンを識別するID。<code>node</code> の <code>lane=</code> から参照する。必須</td></tr>
+        <tr><td><code>"&lt;ラベル&gt;"</code></td><td>レーン名。省略すると <code>&lt;id&gt;</code> がそのまま表示名になる</td></tr>
+        <tr><td><code>color=</code></td><td>レーンの帯の色（省略可）。書き方は下の「色の書き方」</td></tr>
+      </table>
+
+      <h4>phase（フェーズ＝いつ）</h4>
+      <pre>phase &lt;id&gt; "&lt;ラベル&gt;"</pre>
+      <table>
+        <tr><th>項目</th><th>説明</th></tr>
+        <tr><td><code>&lt;id&gt;</code></td><td><code>node</code> の <code>phase=</code> から参照するID。必須</td></tr>
+        <tr><td><code>"&lt;ラベル&gt;"</code></td><td>フェーズ名。省略すると <code>&lt;id&gt;</code> がそのまま表示名になる</td></tr>
+      </table>
+      <p>レーンを横断する区切り（工程・時系列）です。1つも書かなければ、図全体がひとつのフェーズとして扱われます。2つ以上置くと、1つおきに帯がごくわずかに沈むので、何番目のフェーズかを数えずに見分けられます。</p>
+
+      <h4>node（図形）</h4>
+      <pre>node &lt;id&gt; "&lt;ラベル&gt;" [lane=&lt;laneId&gt;] [phase=&lt;phaseId&gt;] [shape=&lt;形&gt;] [color=&lt;色&gt;]</pre>
+      <table>
+        <tr><th>項目</th><th>説明</th></tr>
+        <tr><td><code>&lt;id&gt;</code></td><td>接続から参照するID。必須</td></tr>
+        <tr><td><code>"&lt;ラベル&gt;"</code></td><td>図形の中に出すテキスト。<code>shape=startdot</code> / <code>enddot</code> のときは省略可</td></tr>
+        <tr><td><code>lane=</code></td><td>所属するレーンのID。省略すると先頭のレーンに入る</td></tr>
+        <tr><td><code>phase=</code></td><td>所属するフェーズのID（省略可）</td></tr>
+        <tr><td><code>shape=</code></td><td>図形の種類。省略すると <code>process</code></td></tr>
+        <tr><td><code>color=</code></td><td>図形の塗り（省略可）</td></tr>
+      </table>
+      <table>
+        <tr><th><code>shape=</code></th><th>形</th></tr>
+        <tr><td><code>process</code>（既定）</td><td>四角（処理）</td></tr>
+        <tr><td><code>start</code> / <code>end</code></td><td>角丸（開始／終了）</td></tr>
+        <tr><td><code>decision</code></td><td>ひし形（判断）</td></tr>
+        <tr><td><code>io</code></td><td>平行四辺形（入出力）</td></tr>
+        <tr><td><code>startdot</code> / <code>enddot</code></td><td>●／◉（開始点・終了点。他の図形より小さく描かれます）</td></tr>
+      </table>
+      <p>図形の大きさは固定なので、3行に入らないテキストは末尾を <code>…</code> で切ります（全角でおよそ24文字、ひし形は18文字まで）。切った分はマウスを乗せれば全文が読めます。</p>
+
+      <h4>接続（edge）</h4>
+      <pre>&lt;fromId&gt; -&gt; &lt;toId&gt; ["&lt;ラベル&gt;"] [color=&lt;色&gt;]</pre>
+      <table>
+        <tr><th>記法</th><th>意味</th></tr>
+        <tr><td><code>-&gt;</code></td><td>実線の矢印</td></tr>
+        <tr><td><code>--&gt;</code></td><td>破線の矢印</td></tr>
+        <tr><td><code>=&gt;</code></td><td>太い実線の矢印</td></tr>
+        <tr><td><code>==&gt;</code></td><td>太い破線の矢印</td></tr>
+        <tr><td><code>"&lt;ラベル&gt;"</code></td><td>線の上に出すテキスト（省略可）</td></tr>
+        <tr><td><code>color=</code></td><td>線の色。矢じりとラベルの枠も同じ色になる（省略可）</td></tr>
+      </table>
+      <p>線が1本なら実線、2本なら破線で、<code>=</code> にすると太くなります。矢印の前後の空白は、あっても無くてもかまいません（<code>n1--&gt;n2</code> でも読めます）。1行でつなげられるのは2つまでで、<code>n1 -&gt; n2 -&gt; n3</code> はエラーです。<code>&lt;fromId&gt;</code> / <code>&lt;toId&gt;</code> は <code>node</code> で決めたIDを指します。無いIDや、未定義の <code>lane=</code> / <code>phase=</code> を指したときは、行番号つきのエラーとして知らせます。</p>
+      <p><strong>Mermaid との違い。</strong>Mermaid のフローチャートでは <code>--&gt;</code> が実線、<code>==&gt;</code> が太い実線です。この記法は上の規則（線1本＝実線、2本＝破線）を通すので、どちらも Mermaid とは逆の意味になります。</p>
+
+      <h4>色の書き方</h4>
+      <p><code>color=</code> に書けるのは次の3つで、レーン・図形・接続で共通です。</p>
+      <table>
+        <tr><th>書き方</th><th>例</th></tr>
+        <tr><td>16進</td><td><code>#F60</code> / <code>#FF6600</code> / <code>#FF6600CC</code>（3・4・6・8桁）</td></tr>
+        <tr><td>色名</td><td><code>tomato</code> / <code>rebeccapurple</code>（CSSの色名147語と <code>transparent</code>。大文字小文字は問いません）</td></tr>
+        <tr><td>関数形</td><td><code>rgb(255,102,0)</code> / <code>hsl(24,100%,50%)</code>（<strong>空白を入れずに</strong>書いてください）</td></tr>
+      </table>
+      <p>どれにも当てはまらない値は、行番号つきのエラーになります。レーンだけは <code>lane sales "営業部" #FFF9C4</code> のように <code>color=</code> を省いた昔からの形も読めますが、<strong>この形で読めるのは16進だけ</strong>です。このツールが書き出すのは <code>color=</code> の形で、昔の形で読み込んだレーンだけはその形のまま書き戻します。</p>
 
       <h3>開始・終了の「●」</h3>
       <p>接続の from に <code>[*]</code> を選ぶと開始（●）、to に選ぶと終了（◉）が、相手と同じレーン・同じフェーズに作られます。開始は接続先の手前（LRなら左／TBなら上）、終了は先（右／下）に、位置を揃えて描かれます。そのあとは普通の図形として位置や所属を変更できます。図形の「形」から直接追加することもできます。</p>
@@ -646,7 +723,7 @@
       <h3>自分のサイトのMarkdownで ```swimlane を使えるようにする</h3>
       <p>Mermaidと同じように、自分のサイトのMarkdown記法に <code>```swimlane</code> フェンスコードブロックを組み込みたいサイト管理者向けの手順です（tossie85 lab自体もこの方式で記事内に埋め込んでいます）。</p>
       <p>marked.js や markdown-it など多くのMarkdown変換ライブラリは、既定で <code>```swimlane</code> ブロックを <code>&lt;pre&gt;&lt;code class="language-swimlane"&gt;</code> として出力します（CommonMark準拠）。ページ読み込み後に以下のスクリプトを実行すれば、それらを図に置き換えられます。</p>
-      <pre>&lt;script src="https://cdn.jsdelivr.net/npm/swimlane-diagram@1.4.1/swimlane.js"&gt;&lt;/script&gt;
+      <pre>&lt;script src="https://cdn.jsdelivr.net/npm/swimlane-diagram@1.5.0/swimlane.js"&gt;&lt;/script&gt;
 &lt;script&gt;
   document.querySelectorAll('pre code.language-swimlane').forEach(function(codeEl){
     var pre = codeEl.closest('pre');
@@ -668,13 +745,13 @@
       </div>
       <div class="credit-item" style="margin-top:8px;">
         <div class="credit-name">CDN（jsDelivr）</div>
-        <div class="credit-detail"><code>https://cdn.jsdelivr.net/npm/swimlane-diagram@1.4.1/swimlane.js</code><br><strong>版を固定して</strong>読み込んでください（<code>@1.4.1</code> を外すと、次の版が出たときに図の見た目が変わることがあります）。</div>
+        <div class="credit-detail"><code>https://cdn.jsdelivr.net/npm/swimlane-diagram@1.5.0/swimlane.js</code><br><strong>版を固定して</strong>読み込んでください（<code>@1.5.0</code> を外すと、次の版が出たときに図の見た目が変わることがあります）。</div>
       </div>
       <div class="credit-item" style="margin-top:8px;">
         <div class="credit-name">ファイルを置く</div>
         <div class="credit-detail"><a href="https://github.com/Tossie85/swimlane-diagram" target="_blank" rel="noopener">GitHub</a> から <code>swimlane.js</code> を落として、自分のサーバーに置いても構いません。1ファイルだけで動きます。</div>
       </div>
-      <pre>&lt;script src="https://cdn.jsdelivr.net/npm/swimlane-diagram@1.4.1/swimlane.js"&gt;&lt;/script&gt;
+      <pre>&lt;script src="https://cdn.jsdelivr.net/npm/swimlane-diagram@1.5.0/swimlane.js"&gt;&lt;/script&gt;
 &lt;div id="diagram"&gt;&lt;/div&gt;
 &lt;script&gt;
   Swimlane.renderTo('#diagram', `swimlane
@@ -1152,6 +1229,42 @@ function trackedColorInput(target){
   const input = target && target.closest && target.closest('input[type=color]');
   return (input && input.id && input.closest('#builderPanel')) ? input : null;
 }
+/* ---- 色名（tomato など）を入力欄に出し入れする ----
+   <input type="color"> は16進しか持てないので、色名を入れると #000000 に潰れる。
+   書かれていた文字列を dataset.raw に控え、ピッカーの値がそこから求めた16進のまま
+   （＝ユーザーが色を触っていない）なら、元の文字列を返す。
+   色名から16進への変換はブラウザに任せる（表を持たない）。 */
+function hexForPicker(value){
+  const v = String(value || '').trim();
+  if(/^#[0-9A-Fa-f]{6}$/.test(v)) return v.toLowerCase();
+  if(!v) return '';
+  const probe = document.createElement('span');
+  probe.style.display = 'none';
+  probe.style.color = v;
+  document.body.appendChild(probe);
+  const got = getComputedStyle(probe).color;
+  probe.remove();
+  const m = got && got.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  if(!m) return '';
+  return '#' + [1,2,3].map(i=> (+m[i]).toString(16).padStart(2,'0')).join('');
+}
+/* 入力欄に色を入れる。value が空なら「色なし」 */
+function setColorInput(inputId, value, fallback){
+  const el = document.getElementById(inputId);
+  if(!el) return;
+  const hex = value ? (hexForPicker(value) || fallback) : fallback;
+  el.value = hex;
+  el.dataset.none = value ? '' : '1';
+  // 16進そのままなら控える必要は無い。色名や rgb() のときだけ覚える
+  if(value && hex && hex.toLowerCase() !== String(value).toLowerCase()){
+    el.dataset.raw = value;
+    el.dataset.rawHex = hex;
+  }else{
+    delete el.dataset.raw;
+    delete el.dataset.rawHex;
+  }
+}
+
 function colorStateOf(input){
   return { value: input.value, none: input.dataset.none === '1' };
 }
@@ -1442,7 +1555,10 @@ function renderBuilder(){
 /* ---- レーン ---- */
 function colorOf(inputId){
   const el = document.getElementById(inputId);
-  return el.dataset.none === '1' ? '' : el.value;
+  if(el.dataset.none === '1') return '';
+  // 色名のまま読み込んだ色は、ピッカーを触っていなければ元の文字列を返す
+  if(el.dataset.raw && el.value === el.dataset.rawHex) return el.dataset.raw;
+  return el.value;
 }
 function submitLane(){
   const rawId = document.getElementById('slLaneId').value.trim();
@@ -1468,8 +1584,7 @@ function fillLaneForm(l){
   expandCardOf(document.getElementById('slLaneCancel'));   // 畳んだカードの中だと編集できない
   document.getElementById('slLaneId').value = l.id;
   document.getElementById('slLaneLabel').value = l.label;
-  const c = document.getElementById('slLaneColor');
-  c.value = l.color || '#E3F2FD'; c.dataset.none = l.color ? '' : '1';
+  setColorInput('slLaneColor', l.color, '#E3F2FD');
   clearColorHistory('slLaneColor');   // 別のレーンの色に戻せてしまわないように
   document.getElementById('slAddLane').textContent = '✓ レーンを更新';
   document.getElementById('slLaneCancel').style.display = 'flex';
@@ -1554,8 +1669,7 @@ function fillNodeForm(n){
   document.getElementById('slNodeLane').value = n.laneId || '';
   document.getElementById('slNodePhase').value = n.phaseId || '';
   document.getElementById('slNodeShape').value = n.shape || 'process';
-  const c = document.getElementById('slNodeColor');
-  c.value = n.color || '#FFFFFF'; c.dataset.none = n.color ? '' : '1';
+  setColorInput('slNodeColor', n.color, '#FFFFFF');
   clearColorHistory('slNodeColor');   // 別の図形の色に戻せてしまわないように
   document.getElementById('slAddNode').textContent = '✓ 図形を更新';
   document.getElementById('slNodeCancel').style.display = 'flex';
@@ -1620,8 +1734,7 @@ function fillLinkForm(e){
   document.getElementById('slLinkTo').value = e.to;
   document.getElementById('slLinkLabel').value = e.label || '';
   document.getElementById('slLinkStyle').value = e.style || 'solid';
-  const c = document.getElementById('slLinkColor');
-  c.value = e.color || LINK_COLOR; c.dataset.none = e.color ? '' : '1';
+  setColorInput('slLinkColor', e.color, LINK_COLOR);
   clearColorHistory('slLinkColor');   // 別の接続の色に戻せてしまわないように
   document.getElementById('slAddLink').textContent = '✓ 接続を更新';
   document.getElementById('slLinkCancel').style.display = 'flex';

@@ -91,6 +91,9 @@ const LINK_COLOR = '#42506B';
 /* レーンの上に引くフェーズの境目の色。帯の枠（#B9C7DA）より薄くして、
    図形や線より手前に出てこないようにする */
 const PHASE_RULE = '#D3E1EF';
+/* フェーズを1つおきに沈める濃さ。隣り合う帯の色差が CIEDE2000 でおよそ 1.2 になる。
+   「言われれば分かる」程度で、図の印象は変えない（2026-11-29 に20色で測って決めた）。 */
+const PHASE_STRIPE = 0.025;
 function esc(s){
   return String(s == null ? '' : s)
     .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
@@ -130,7 +133,14 @@ function generateCode(state){
   lines.push('direction ' + state.direction);
   if(state.lanes.length){
     lines.push('');
-    state.lanes.forEach(l=> lines.push(`lane ${l.id} ${quote(l.label)}${l.color ? ' ' + l.color : ''}`));
+    state.lanes.forEach(l=>{
+      /* 標準は color=。読み込んだのが昔の形（末尾の16進）だったときだけ、その形で
+         書き戻す（colorForm）。GUI が組んだ state には colorForm が無いので標準の形で
+         出す。`color=#RRGGBB` は昔のバージョンでも色として読めるので、これで困らない。 */
+      const form = l.colorForm === 'bare' ? 'bare' : 'attr';
+      const color = l.color ? (form === 'attr' ? ' color=' + l.color : ' ' + l.color) : '';
+      lines.push(`lane ${l.id} ${quote(l.label)}${color}`);
+    });
   }
   if(state.phases.length){
     lines.push('');
@@ -168,6 +178,43 @@ function generateCode(state){
     .map((ln, i) => (i === 0 || ln === '') ? ln : '    ' + ln)
     .join('\n');
 }
+/* CSS の色名。SVG はこの名前をそのまま解釈するので変換は要らず、書き間違いを
+   見つけるためだけに持つ（`color=rde` のような値が黙って図に入らないように）。 */
+const CSS_COLOR_NAMES = new Set((
+  'aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue ' +
+  'blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk ' +
+  'crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki ' +
+  'darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen ' +
+  'darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue ' +
+  'dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite ' +
+  'gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki ' +
+  'lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan ' +
+  'lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen ' +
+  'lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen ' +
+  'magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen ' +
+  'mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream ' +
+  'mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid ' +
+  'palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum ' +
+  'powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown ' +
+  'seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen ' +
+  'steelblue tan teal thistle tomato transparent turquoise violet wheat white whitesmoke yellow ' +
+  'yellowgreen').split(' '));
+
+/* 色として受け付ける値か。通れば書かれたまま返し、通らなければ null を返す。
+     ・16進   #RGB / #RGBA / #RRGGBB / #RRGGBBAA
+     ・色名   CSS の名前（大文字小文字は問わない。小文字に揃えて返す）
+     ・関数形 rgb() hsl() など。空白を含まないものだけ（記法がトークンを空白で割るため）
+   色名を解決せずそのまま通すのは、SVG の属性に入れればブラウザが解釈するため。
+   Node で図を作るときも、値を書き出すだけなので変換は要らない。 */
+function normalizeColor(value){
+  const v = String(value == null ? '' : value).trim();
+  if(!v) return '';
+  if(/^#([0-9A-Fa-f]{3,4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$/.test(v)) return v;
+  if(CSS_COLOR_NAMES.has(v.toLowerCase())) return v.toLowerCase();
+  if(/^(rgb|rgba|hsl|hsla)\([^()\s]*\)$/i.test(v)) return v;
+  return null;
+}
+
 function parseCode(text){
   const next = emptyState();
   const errors = [];
@@ -198,8 +245,24 @@ function parseCode(text){
       const tok = rest.split(/\s+/).filter(Boolean);
       const id = tok[1];
       if(!id){ errors.push(`${lineNo}行目: lane のIDがありません`); return; }
-      const color = (rest.match(/#[0-9A-Fa-f]{3,8}/) || [])[0] || '';
-      next.lanes.push({ id, label: label || id, color });
+      /* 色は `color=`（16進でも色名でも可）を正とし、無ければ昔からの
+         「行のどこかに書いた16進」を読む。どちらで書かれたかを colorForm に控え、
+         generate で同じ形に書き戻す（既存の .swim が書き換わらないように）。
+         位置指定の16進は昔からの書き方なので、ここでは検証せず素通しする。 */
+      const attr = {};
+      tok.slice(2).forEach(t=>{
+        const eq = t.indexOf('=');
+        if(eq > 0) attr[t.slice(0, eq)] = t.slice(eq + 1);
+      });
+      let color = '', colorForm = 'bare';
+      if(attr.color != null){
+        const c = normalizeColor(attr.color);
+        if(c === null){ errors.push(`${lineNo}行目: 色として読めません → color=${attr.color}`); return; }
+        color = c; colorForm = 'attr';
+      }else{
+        color = (rest.match(/#[0-9A-Fa-f]{3,8}/) || [])[0] || '';
+      }
+      next.lanes.push({ id, label: label || id, color, colorForm });
       return;
     }
     if(/^phase\b/.test(line)){
@@ -220,10 +283,12 @@ function parseCode(text){
         if(eq > 0) attr[t.slice(0, eq)] = t.slice(eq + 1);
       });
       const shape = attr.shape || 'process';
+      const nodeColor = normalizeColor(attr.color);
+      if(nodeColor === null){ errors.push(`${lineNo}行目: 色として読めません → color=${attr.color}`); return; }
       next.nodes.push({
         id, label: isDot(shape) ? label : (label || id),
         laneId: attr.lane || '', phaseId: attr.phase || '',
-        shape, color: attr.color || '',
+        shape, color: nodeColor,
       });
       return;
     }
@@ -243,11 +308,13 @@ function parseCode(text){
         const eq = t.indexOf('=');
         if(eq > 0) attr[t.slice(0, eq)] = t.slice(eq + 1);
       });
+      const linkColor = normalizeColor(attr.color);
+      if(linkColor === null){ errors.push(`${lineNo}行目: 色として読めません → color=${attr.color}`); return; }
       next.links.push({
         from: link[1], to: link[3],
         label: tail.label,
         style: styleOfArrow(link[2]),
-        color: attr.color || '',
+        color: linkColor,
       });
       return;
     }
@@ -1901,6 +1968,33 @@ function drawSvg(state, lanePad, report){
     }
   });
 
+  /* フェーズを1つおきに、ごく薄く沈める。
+     フェーズ名は端の列にしか出ないので、境目の線1本だけだと、帯が3つ4つと続いたときに
+     いま見ているのが何番目なのか目で数えることになる。1つおきに沈めれば数えなくて済む。
+
+     レーンの色そのものを計算して暗くするのではなく、上に黒い膜を敷く。
+     色は16進のほかに色名や rgb() でも書けるので（1.5.0）、エンジン側が RGB を
+     知らないことがあり、明度を計算できないため。膜なら書き方を問わず同じに効く。
+     帯は fill-opacity 0.55 で白地に敷かれていて、どんな色でも明るい側へ寄るので、
+     乗算で効く黒の膜はどの色でもほぼ同じだけ沈む（黒いレーンでも ΔE00 1.1）。
+
+     塗る範囲は帯と帯の隙間も含める。境目の線はちょうど次の帯の先頭に引かれるので、
+     そこまで塗ると縞の切れ目と線が重なる。レーン名・フェーズ名の列は塗らない。 */
+  if(lay.phaseBands.length > 1){
+    const headCross = lay.dir === 'LR' ? LAYOUT.phaseHeaderH : LAYOUT.laneHeaderW;
+    const endMain = lay.dir === 'LR' ? lay.width : lay.height;
+    const endCross = lay.dir === 'LR' ? lay.height : lay.width;
+    lay.phaseBands.forEach((pb, j)=>{
+      if(j % 2 === 0) return;   // 1つめの帯は今までどおりの色
+      const to = lay.phaseBands[j + 1] ? lay.phaseBands[j + 1].start : endMain;
+      const r = lay.dir === 'LR'
+        ? { x: pb.start, y: headCross, w: to - pb.start, h: endCross - headCross }
+        : { x: headCross, y: pb.start, w: endCross - headCross, h: to - pb.start };
+      // pointer-events を切る。切らないと、この膜が図形のクリック判定を奪う
+      out.push(`<rect class="sl-phase-stripe" x="${fmtN(r.x)}" y="${fmtN(r.y)}" width="${fmtN(r.w)}" height="${fmtN(r.h)}" fill="#000000" fill-opacity="${PHASE_STRIPE}" pointer-events="none"></rect>`);
+    });
+  }
+
   /* フェーズの境目を、レーンの上にも薄く引く。
      フェーズ名は端の列にしか出ないので、名前が無い側ではノードがどのフェーズに
      入っているのかを目で辿ることになっていた。帯は地続きなので境目は1本で足りる。 */
@@ -2024,7 +2118,7 @@ function renderTo(target, code){
 }
 
 return {
-  VERSION: '1.4.1',
+  VERSION: '1.5.0',
   SHAPES,
   LINK_STYLES,
   LINK_COLOR,
