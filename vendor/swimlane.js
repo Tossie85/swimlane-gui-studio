@@ -67,6 +67,13 @@ const DOT_SIZE = 26;
    空かず、「引合」と「見積を出す」が1つの塊に見えていた。 */
 const DOT_GAP = 34;
 const DOT_SLOT = DOT_SIZE + DOT_GAP;
+/* ●に添えた名前の箱。●の真下に、中央を揃えて置く。描画・配置・ラベルの避け先で同じものを使う */
+const dotNameBox = (b)=>{
+  if(!isDot(b.node.shape) || !b.node.label) return null;
+  const w = labelPixelWidth(b.node.label);
+  return { x: b.x + b.w / 2 - w / 2, y: b.y + b.h, w, h: LABEL_BOX_H };
+};
+const NAME_RUN = 14;   // 名前の箱の下端から、その下を横に走る線まで。矢じり7px＋棒
 const isDot = (shape)=> DOT_SHAPES.includes(shape);
 /* 線種と、それを書くための記法。線が1本なら実線、2本なら破線。`=` にすると太くなる。
    Mermaid のフローチャートでは `-->` が実線・`==>` が太い実線だが、こちらは
@@ -377,14 +384,55 @@ function findBackEdges(ids, links, orderOf, hasOuterPred){
     mark.set(u, 2);
   };
   roots.forEach(id=>{ if(!mark.get(id)) visit(id); });
+
+  /* 上の探索は、枝の1本を奥まで下ってから次の枝を見る。そのため差し戻しが同じ輪の何か所かへ
+     返る図では、「表を作る→まとめる」のような前向きの線まで戻りに数えてしまい、並び順が逆になる
+     （まとめた後の判定から 図・表・文章 のそれぞれへ差し戻す図で起きていた）。
+     そこで輪（互いに行き来できるかたまり）ごとに「後に書いたノードから先に書いたノードへの線」を
+     戻りとする案も作り、無理の少ない方を採る。比べるのは次の2つで、先のものを優先する。
+       1. 入口でもないのに、前に何も無くなるノードの数（輪の途中が先頭に来てしまう）
+       2. 戻りにする線の数 */
+  const key = (e)=> e.from + '' + e.to;
+  const reach = new Map(list.map(id=>{
+    const seen = new Set(), st = out.get(id).slice();
+    while(st.length){ const u = st.pop(); if(!seen.has(u)){ seen.add(u); st.push(...out.get(u)); } }
+    return [id, seen];
+  }));
+  const done = new Set();
+  list.forEach(id=>{
+    if(done.has(id) || !reach.get(id).has(id)) return;
+    const loop = new Set(list.filter(v=> v === id || (reach.get(id).has(v) && reach.get(v).has(id))));
+    loop.forEach(v=> done.add(v));
+    const inner = links.filter(e=> e.from !== e.to && loop.has(e.from) && loop.has(e.to));
+    const entry = new Set([...loop].filter(v=> hasOuterPred(v)
+      || links.some(e=> e.to === v && idSet.has(e.from) && !loop.has(e.from))));
+    const badness = (isBack)=>{
+      const kept = new Set(inner.filter(e=> !isBack(e)).map(e=> e.to));
+      const heads = entry.size ? [...loop].filter(v=> !entry.has(v) && !kept.has(v)).length : 0;
+      return [heads, new Set(inner.filter(isBack).map(key)).size];
+    };
+    const byWriting = (e)=> orderOf(e.to) < orderOf(e.from);
+    const a = badness(e=> back.has(key(e))), b = badness(byWriting);
+    if(b[0] > a[0] || (b[0] === a[0] && b[1] > a[1])) return;
+    inner.forEach(e=>{ if(byWriting(e)) back.add(key(e)); else back.delete(key(e)); });
+  });
   return back;
 }
 
 /* lanePad / laneLead は、レーンの端の余白を広げる指定（laneId -> px）。
    lanePad は奥側（TB=右 / LR=下）の余白の大きさ、laneLead は手前側（TB=左 / LR=上）に足す分。 */
-function computeLayout(state, lanePad, laneLead){
+function computeLayout(state, lanePad, laneLead, dotsFitted){
   const L = LAYOUT;
   const dir = state.direction;
+  /* 流れ方向の辺から3本以上出るノードの先は、線が順に折れていく場所が要る。
+     ラベルの分だけだと、ラベルがほかの線の折れ曲がりに重なって行き先が読めなくなる。
+     ひし形は4本まで左右の角にも分けるので、その分を引いて数える。 */
+  const fanRoom = (e)=>{
+    const n = state.links.filter(q=> q.from === e.from && q.to !== e.from).length;
+    const src = state.nodes.find(q=> q.id === e.from);
+    const m = src && src.shape === 'decision' && n <= 4 ? n - 1 : n;
+    return m < 3 ? 0 : dir === 'LR' ? 10 + m * TRACK_SEP : (m - 1) * TRACK_SEP;
+  };
   const lanes = state.lanes;
   // フェーズ未定義でもノードだけで描けるよう、暗黙の1フェーズを用意する
   const phases = state.phases.length ? state.phases : [{ id:'__all', label:'' }];
@@ -824,7 +872,7 @@ function computeLayout(state, lanePad, laneLead){
       const ap = state.phases.length ? (A.phaseId || phases[0].id) : '__all';
       const bp = state.phases.length ? (B.phaseId || phases[0].id) : '__all';
       const aj = phases.findIndex(p=> p.id === ap), bj = phases.findIndex(p=> p.id === bp);
-      if((aj === j && bj === j + 1) || (aj === j + 1 && bj === j)) need = Math.max(need, labelMainExtent(e.label, dir));
+      if((aj === j && bj === j + 1) || (aj === j + 1 && bj === j)) need = Math.max(need, labelMainExtent(e.label, dir) + fanRoom(e));
     });
     if(need) gapAfter[j] = Math.max(gapAfter[j], need);
   }
@@ -846,7 +894,7 @@ function computeLayout(state, lanePad, laneLead){
       const pa = nodePos.get(A.id), pb = nodePos.get(B.id);
       if(!pa || !pb) return;
       const lo = Math.min(pa.flow, pb.flow), hi = Math.max(pa.flow, pb.flow);
-      const need = labelMainExtent(e.label, dir);
+      const need = labelMainExtent(e.label, dir) + fanRoom(e);
       // 同じ段どうし（lo === hi）はレーンの間を横に走るので、段の隙間には関係しない
       for(let r = lo; r < hi && r < gaps.length; r++) gaps[r] = Math.max(gaps[r], need);
     });
@@ -864,6 +912,20 @@ function computeLayout(state, lanePad, laneLead){
      最初や最後の段の外へ出る分は、フェーズの間隔を広げて場所を取る。
      取らないと隣のフェーズに食い込み、帯の境目は両側の中身の真ん中に引くので、
      正しい位置にある隣のノードまで境目をまたいで見えてしまう。 */
+  /* ●と相手の間隔。ふだんは DOT_GAP で、間に文字が入るときはその分だけ広げる。
+       接続のラベル … 線の上に載せても、ラベルの前後に矢印の棒が見えるように
+       ●の名前     … TBでは開始●と次の図形の間に挟まる。LRでは左右へ張り出す */
+  const dotGapOf = (d)=>{
+    let label = 0;
+    const partners = dotPlace.get(d);
+    state.links.forEach(e=>{
+      if(!e.label) return;
+      const other = d.shape === 'startdot' ? (e.from === d.id && e.to) : (e.to === d.id && e.from);
+      if(other && partners && other === partners.id) label = Math.max(label, labelMainExtent(e.label, dir));
+    });
+    if(dir === 'LR') return Math.max(DOT_GAP, label, d.label ? (labelPixelWidth(d.label) - DOT_SIZE) / 2 + 6 : 0);
+    return Math.max(DOT_GAP, label + (label && d.shape === 'startdot' && d.label ? LABEL_BOX_H : 0));
+  };
   const dotRel = new Map();   // dotNode -> { j, rel, same: 接続先と同じフェーズか }
   {
     const sizeOf = (j)=> phaseOffsets[j][phaseRuns[j] - 1] + nodeMain;
@@ -881,20 +943,21 @@ function computeLayout(state, lanePad, laneLead){
         const q = nodePos.get(n.id);
         return q && q.cross === pos.cross && phaseIdxOf(n) === j && laneIdOf(n) === laneIdOf(anchor);
       });
-      const after = (ns)=> Math.max(...ns.map(endOf)) + DOT_GAP;
+      const gap = dotGapOf(d), slot = DOT_SIZE + gap;
+      const after = (ns)=> Math.max(...ns.map(endOf)) + gap;
       let rel;
       if(d.shape === 'enddot'){
         const before = end ? column.concat(end.partners.filter(n=> phaseIdxOf(n) === j))
                            : (aj === j ? [anchor] : column);
         rel = before.length ? after(before) : 0;
       }else if(aj === j){
-        rel = phaseOffsets[j][pos.flow] - DOT_SLOT;
+        rel = phaseOffsets[j][pos.flow] - slot;
       }else if(aj > j){                       // 接続先が後ろのフェーズ: なるべく後ろへ寄せる
         rel = column.length ? after(column) : sizeOf(j) - DOT_SIZE;
       }else{
-        rel = column.length ? -DOT_SLOT : 0;
+        rel = column.length ? -slot : 0;
       }
-      dotRel.set(d, { j, rel, same: aj === j });
+      dotRel.set(d, { j, rel, slot, same: aj === j });
       // ●のラベルは真下に添える。TBでは下へ、LRでは左右へ●の枠より広がる
       const side  = dir === 'LR' && d.label ? Math.max(0, (labelPixelWidth(d.label) - DOT_SIZE) / 2) : 0;
       const below = dir === 'TB' && d.label ? LABEL_BOX_H : 0;
@@ -979,14 +1042,15 @@ function computeLayout(state, lanePad, laneLead){
     group.sort((p, q)=> state.nodes.indexOf(p.dot) - state.nodes.indexOf(q.dot));
     const anchorBoxes = group.map(g=>boxByNode.get(g.anchor)).filter(Boolean);
     if(!anchorBoxes.length) return;
+    const slot = Math.max(...group.map(g=> dotRel.get(g.dot).slot));
     if(dir === 'TB'){
-      const y = Math.max(headerMain, Math.min(...anchorBoxes.map(ab=>ab.y - DOT_SLOT)));
+      const y = Math.max(headerMain, Math.min(...anchorBoxes.map(ab=>ab.y - slot)));
       group.forEach(g=>{
         const ab = boxByNode.get(g.anchor);
         startSlot.set(g.dot, { x:ab.x + (ab.w - DOT_SIZE)/2, y });
       });
     }else{
-      const x = Math.max(headerMain, Math.min(...anchorBoxes.map(ab=>ab.x - DOT_SLOT)));
+      const x = Math.max(headerMain, Math.min(...anchorBoxes.map(ab=>ab.x - slot)));
       group.forEach(g=>{
         const ab = boxByNode.get(g.anchor);
         startSlot.set(g.dot, { x, y:ab.y + (ab.h - DOT_SIZE)/2 });
@@ -1013,26 +1077,66 @@ function computeLayout(state, lanePad, laneLead){
   // ●が図形や他の●と重なるケース（別フェーズのフローが同じ列を共有する等）は、
   // 交差軸方向へずらして重なりを消す。図形はグリッドで重ならないので、動かすのは●だけ。
   // （要求: ノードは重ねない／別フェーズの開始・終了●が重ならないようにする）
+  // ●の大きさは、下に添える名前まで含めて見る。●だけで見ると、終了●が2つ並んだときに
+  // 名前どうしが重なって片方が読めない。
+  const extentOf = (b)=>{
+    const nb = dotNameBox(b);
+    if(!nb) return { x:b.x, y:b.y, w:b.w, h:b.h };
+    const x = Math.min(b.x, nb.x);
+    return { x, y:b.y, w:Math.max(b.x + b.w, nb.x + nb.w) - x, h:nb.y + nb.h - b.y };
+  };
   const overlap = (a,b)=> Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x) > 0
                         && Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y) > 0;
+  const cAxis = dir === 'LR' ? 'y' : 'x', cSize = dir === 'LR' ? 'h' : 'w';
+  // 帯の外へ出る長さ。{ lead: 手前側, pad: 奥側 }
+  const bandOf = (db)=>{
+    const lid = laneIdOf(dotPlace.get(db.node) || db.node);
+    return laneBands.find(b=> b.lane.id === lid);
+  };
+  // LRで、すぐ左の相手のほかからも線が入る終了●は、名前の下を線が回り込む。その通り道も帯に入れる
+  const underRun = (db)=> dir === 'LR' && db.node.shape === 'enddot' && db.node.label
+    && state.links.some(e=> e.to === db.node.id && e.from !== (dotPlace.get(db.node) || {}).id) ? NAME_RUN + 6 : 0;
+  const spill = (e, band)=> ({
+    lead: Math.max(0, band.start + 4 - e[cAxis]),
+    pad:  Math.max(0, e[cAxis] + e[cSize] + 4 - (band.start + band.size)),
+  });
   for(let pass = 0; pass < 6; pass++){
     let moved = false;
     dotBoxes.forEach(db=>{
-      const others = gridBoxes.concat(dotBoxes.filter(o=> o !== db));
+      const others = gridBoxes.concat(dotBoxes.filter(o=> o !== db)).map(extentOf);
       for(let guard = 0; guard < 8; guard++){
-        const hit = others.find(o=> overlap(db, o));
+        const me = extentOf(db);
+        const hit = others.find(o=> overlap(me, o));
         if(!hit) break;
-        if(dir === 'LR'){   // 交差軸=y。●の中心が相手中心より上なら上へ、そうでなければ下へ逃がす
-          const up = (db.y + db.h/2) <= (hit.y + hit.h/2);
-          db.y = up ? hit.y - db.h - 4 : hit.y + hit.h + 4;
-        }else{              // 交差軸=x
-          const left = (db.x + db.w/2) <= (hit.x + hit.w/2);
-          db.x = left ? hit.x - db.w - 4 : hit.x + hit.w + 4;
-        }
+        // 両側へ逃がした位置を比べ、ほかと重ならず、帯からはみ出さない方を採る。同じなら今いる側へ
+        const before = hit[cAxis] - me[cSize] - 4 - me[cAxis], after = hit[cAxis] + hit[cSize] + 4 - me[cAxis];
+        const band = bandOf(db);
+        const cost = (off)=>{
+          const t = { ...me, [cAxis]: me[cAxis] + off };
+          const sp = band ? spill(t, band) : { lead:0, pad:0 };
+          return others.filter(o=> overlap(t, o)).length * 1000 + sp.lead + sp.pad;
+        };
+        const near = me[cAxis] + me[cSize] / 2 <= hit[cAxis] + hit[cSize] / 2;
+        const cb = cost(before), ca = cost(after);
+        db[cAxis] += (cb === ca ? near : cb < ca) ? before : after;
         moved = true;
       }
     });
     if(!moved) break;
+  }
+  // 名前がレーンの帯からはみ出すなら、その分だけレーンを広げて置き直す
+  if(!dotsFitted){
+    const pads = new Map(lanePad || []), leads = new Map(laneLead || []);
+    let grow = false;
+    dotBoxes.forEach(db=>{
+      const band = bandOf(db);
+      if(!band) return;
+      const ext = extentOf(db);
+      const sp = spill({ ...ext, h: ext.h + underRun(db) }, band);
+      if(sp.lead > 0.5){ grow = true; leads.set(band.lane.id, Math.max(leads.get(band.lane.id) || 0, ((laneLead && laneLead.get(band.lane.id)) || 0) + sp.lead)); }
+      if(sp.pad > 0.5){ grow = true; pads.set(band.lane.id, Math.max(pads.get(band.lane.id) || 0, Math.max(L.gapCross, (lanePad && lanePad.get(band.lane.id)) || 0) + sp.pad)); }
+    });
+    if(grow) return computeLayout(state, pads, leads, true);
   }
 
   // フェーズ帯を、そのフェーズのノード＋●を含む範囲まで広げる（要求2）。
@@ -1100,6 +1204,7 @@ function computeLayout(state, lanePad, laneLead){
     boxById: new Map(boxes.map(b=>[b.node.id, b])),
   };
 }
+const IO_SLANT = 16;   // 平行四辺形の斜めの辺が、上と下でずれる幅
 function shapeElement(b, shape, fill){
   const { x, y, w, h } = b;
   const st = ` fill="${esc(fill)}" stroke="#42506B" stroke-width="1.6"`;
@@ -1115,7 +1220,7 @@ function shapeElement(b, shape, fill){
     return `<polygon class="sl-shape" points="${x+w/2},${y} ${x+w},${y+h/2} ${x+w/2},${y+h} ${x},${y+h/2}"${st}></polygon>`;
   }
   if(shape === 'io'){
-    const s = 16;
+    const s = IO_SLANT;
     return `<polygon class="sl-shape" points="${x+s},${y} ${x+w},${y} ${x+w-s},${y+h} ${x},${y+h}"${st}></polygon>`;
   }
   const r = (shape === 'start' || shape === 'end') ? h/2 : 7;
@@ -1546,6 +1651,34 @@ function detourRoute(a, b, dir, boxes, jogIdx, ctx){
   }
   return null;
 }
+/* detourRoute でも避けられないときの最後の手段。ノードの列と列の間を1本通り、TOの入力辺
+   （TB=上 / LR=左）へ入れる。detourRoute は全部の列の外側しか見ないので、3列に並んだ
+   真ん中のノードへ戻る線などは、隣のノードの裏を通っていた。
+   流れ方向を m、交差方向を c と読み替えて、TB と LR を同じ式で扱う。 */
+function channelRoute(a, b, dir, boxes, jogIdx, ctx){
+  const tb = dir === 'TB', GAP = LAYOUT.gapCross / 2, ESC = LAYOUT.gapInner / 2;
+  const inner = ctx && ctx.laneInner;
+  const flat = (o)=> tb ? { m:o.y, M:o.y + o.h, c:o.x, C:o.x + o.w } : { m:o.x, M:o.x + o.w, c:o.y, C:o.y + o.h };
+  const A = flat(a), B = flat(b), all = boxes.concat(a, b), ac = (A.c + A.C) / 2, am = (A.m + A.M) / 2, bc = (B.c + B.C) / 2;
+  const chans = [...new Set(all.map(flat).flatMap(o=> [o.c - GAP, o.C + GAP]))]
+    .filter(ch=> !inner || (ch >= inner.lo - 0.5 && ch <= inner.hi + 0.5));
+  const toMain = tb ? 'V' : 'H', toCross = tb ? 'H' : 'V';
+  const at = (c, m)=> tb ? `M ${c} ${m}` : `M ${m} ${c}`;
+  const found = [];
+  chans.forEach(ch=>{
+    const tail = `${toMain} ${B.m - ESC} ${toCross} ${bc} ${toMain} ${B.m}`;
+    const len = Math.abs(B.m - A.M) + Math.abs(ch - ac) + Math.abs(ch - bc);
+    const add = (d, extra)=>{ if(!pathHitsBoxes(d, all)) found.push({ d, ch, len: len + extra }); };
+    add(`${at(ac, A.M)} ${toMain} ${A.M + ESC} ${toCross} ${ch} ${tail}`, 0);   // 流れ方向の出力辺から
+    if(ch > A.C) add(`${at(A.C, am)} ${toCross} ${ch} ${tail}`, 1);             // 横の出力辺から
+  });
+  if(!found.length) return null;
+  found.sort((p, q)=> p.len - q.len);
+  const { d, ch } = found[Math.min(jogIdx || 0, found.length - 1)];
+  const mm = (am + B.m) / 2;
+  return { d, tip: tb ? { x:bc, y:B.m, dirn:'down' } : { x:B.m, y:bc, dirn:'right' },
+           mid: tb ? { x:ch, y:mm } : { x:mm, y:ch } };
+}
 /* 同じノードの同じ辺から2本以上の線が出るとき、根元を辺に沿って等間隔に並べ直す（要求5）。
    経路の形は変えず、出発点とそれに続く1区間だけが動く。
    並べる順はその線が曲がっていく側の順なので、「右へ折れる線は右寄りから」出て、
@@ -1576,8 +1709,23 @@ function spreadRoots(items, boxById){
   });
   groups.forEach(list=>{
     if(list.length < 2) return;      // 1本だけの辺は中央のまま
-    list.sort((p, q)=> p.toward - q.toward);
     const box = list[0].box, vertical = list[0].vertical;
+    const mid = vertical ? box.x + box.w / 2 : box.y + box.h / 2;
+    const sideOf = (r)=> Math.abs(r.toward - mid) < 4 ? 0 : Math.sign(r.toward - mid);
+    /* 同じ側へ折れて先へ進む線は、行き先が近いものほど外側から出す。
+       外側の線が先に折れて先に降りれば、入れ子になって互いに交差しない。 */
+    const aheadOf = (r)=>{
+      const b = boxById.get(r.it.e.to);
+      const d = b ? (vertical ? b.y - box.y - box.h : b.x - box.x - box.w) : -1;
+      return d > 0 ? d : null;
+    };
+    list.sort((p, q)=>{
+      const sp = sideOf(p), sq = sideOf(q);
+      if(sp !== sq) return sp - sq;
+      const dp = aheadOf(p), dq = aheadOf(q);
+      if(sp && dp != null && dq != null && dp !== dq) return sp * (dq - dp);
+      return p.toward - q.toward;
+    });
     const span = vertical ? box.w : box.h;
     const step = Math.round(Math.min(24, Math.max(8, (span - 24) / list.length)) * 2) / 2;
     list.forEach((r, k)=>{
@@ -1590,8 +1738,115 @@ function spreadRoots(items, boxById){
     });
   });
 }
-/* 起点も終点も違う線どうしが同じ軌道に乗っていたら、途中の区間を横へずらして離す。
-   起点か終点が同じ線は、束になって見えるのが自然なので対象にしない。
+/* ●の下から入る線（LRで終了●へ回り込む線）は、●の下に添えた名前の箱の下端で止める。
+   箱は線より後に描くので、●まで伸ばすと矢じりが箱の裏に隠れてしまう。
+   横に走る区間も、矢じりと棒が見えるだけ箱から離す。 */
+function stopBelowName(p, box, extra){
+  const nb = p.tip.dirn === 'up' ? dotNameBox(box) : null;
+  if(!nb) return p;
+  const t = p.d.split(/\s+/), n = t.length;   // … V 横の区間の高さ H x V 矢先
+  const tipY = nb.y + nb.h;
+  if(t[n - 2] !== 'V' || t[n - 4] !== 'H' || t[n - 6] !== 'V') return p;
+  const old = +t[n - 5], run = Math.max(old, tipY + NAME_RUN + extra);
+  t[n - 1] = String(tipY);
+  t[n - 5] = String(run);
+  return { d: t.join(' '), tip: { ...p.tip, y: tipY },
+           mid: p.mid && Math.abs(p.mid.y - old) < 0.5 ? { x: p.mid.x, y: run } : p.mid };
+}
+/* 同じノードの同じ辺から出て、レーンの隙間を通って先へ進む線を、入れ子に並べる。
+   形は「出る → 折れる → 隙間を進む → 折れる → 入る」の5区間。外側から出た線（行き先が近い）ほど
+   先に折れ、隙間のいちばん奥を通す。並べる場所が無いとき、ノードに当たるときは元のままにする。 */
+function nestFan(items, boxById, boxes, bands, dir){
+  const m = dir === 'TB' ? 1 : 0, c = 1 - m;   // 流れ方向 / 交差方向の添字
+  const lo = (b, ax)=> ax ? b.y : b.x, hi = (b, ax)=> ax ? b.y + b.h : b.x + b.w;
+  const groups = new Map();
+  items.forEach(it=>{
+    if(!it || !it.p) return;
+    const a = boxById.get(it.e.from), b = boxById.get(it.e.to);
+    const s = pathSegmentsOf(it.p.d);
+    if(!a || !b || s.length !== 5 || lo(b, m) <= hi(a, m)) return;
+    if(s[0][c] !== s[0][c + 2] || Math.abs(s[0][m] - hi(a, m)) > 1.5) return;   // 流れ方向の辺から出る線だけ
+    const side = Math.sign(s[2][c] - (lo(a, c) + hi(a, c)) / 2);
+    if(!side || s[2][m + 2] <= s[2][m]) return;
+    const k = it.e.from + '\u001f' + side;
+    if(!groups.has(k)) groups.set(k, []);
+    groups.get(k).push({ it, a, b, s, side });
+  });
+  groups.forEach(list=>{
+    if(list.length < 2) return;
+    const { a, side } = list[0];
+    list.sort((p, q)=> side * (q.s[0][c] - p.s[0][c]));   // 外側から
+    const k = bands.findIndex(b=> lo(a, c) >= b.start && lo(a, c) < b.start + b.size);
+    const band = bands[k], next = bands[k + side];
+    if(!band || !next) return;
+    const edgesIn = (bd)=> boxes.filter(b=> lo(b, c) >= bd.start && lo(b, c) < bd.start + bd.size);
+    const border = side > 0 ? band.start + band.size : band.start;
+    const inner = edgesIn(band).map(b=> side > 0 ? hi(b, c) : lo(b, c));
+    const outer = edgesIn(next).map(b=> side > 0 ? lo(b, c) : hi(b, c));
+    const from = side > 0 ? Math.max(...inner) : Math.min(...inner);
+    const to = outer.length ? (side > 0 ? Math.min(...outer) : Math.max(...outer)) : next.start + next.size / 2;
+    // 隙間の中の通り道を、手前（ノード側）から並べる。レーンの区切り線のそばは避ける
+    const lanes = [];
+    for(let v = from + side * (TRACK_NODE_GAP + 1); side * (to - v) >= TRACK_NODE_GAP && lanes.length < list.length; v += side * TRACK_SEP){
+      if(Math.abs(v - border) < TRACK_LANE_GAP) v = border + side * TRACK_LANE_GAP;
+      if(side * (to - v) < TRACK_NODE_GAP) break;
+      lanes.push(v);
+    }
+    if(lanes.length < list.length) return;
+    const made = list.map((r, i)=>{
+      const turn = hi(a, m) + 10 + i * TRACK_SEP, ch = lanes[list.length - 1 - i];
+      const root = r.s[0][c], down = r.s[3][m], end = r.s[4][m + 2], tc = r.s[4][c];
+      if(down - turn < 6) return null;
+      const d = dir === 'TB' ? `M ${root} ${hi(a, m)} V ${turn} H ${ch} V ${down} H ${tc} V ${end}`
+                             : `M ${hi(a, m)} ${root} H ${turn} V ${ch} H ${down} V ${tc} H ${end}`;
+      return pathHitsBoxes(d, boxes) ? null : { d, mid: dir === 'TB' ? { x: (ch + tc) / 2, y: down } : { x: down, y: (ch + tc) / 2 } };
+    });
+    if(made.some(q=> !q)) return;
+    list.forEach((r, i)=>{ r.it.p = { ...r.it.p, ...made[i] }; });
+  });
+}
+/* 線の端を、外側の四角ではなく図形の実際の辺に付ける。
+   経路は外側の四角（幅×高さ）の縁から引いているので、ひし形の角から外れた根元や、
+   平行四辺形の斜めの辺では、線が図形から離れて宙に浮いて見えていた。
+   端の区間を図形の側へ伸ばすだけで、経路の曲がり方は変えない。 */
+function snapToShapes(items, boxById){
+  // (x, y) から図形の内側へ向かって、辺に当たるまでの距離。縦の辺・横の辺のどちらにいるかは vertical で渡す
+  const inset = (box, x, y, vertical)=>{
+    const dx = Math.abs(x - (box.x + box.w / 2)), dy = Math.abs(y - (box.y + box.h / 2));
+    if(box.node.shape === 'decision') return vertical ? box.h * dx / box.w : box.w * dy / box.h;
+    if(box.node.shape === 'io' && !vertical){   // 左右の辺だけが斜め。上ほど右へ寄る
+      const t = (y - box.y) / box.h;
+      return x < box.x + box.w / 2 ? IO_SLANT * (1 - t) : IO_SLANT * t;
+    }
+    return 0;
+  };
+  items.forEach(it=>{
+    if(!it || !it.p) return;
+    const t = it.p.d.split(/\s+/);
+    const segs = pathSegmentsOf(it.p.d);
+    const from = boxById.get(it.e.from), to = boxById.get(it.e.to);
+    if(!segs.length || !from || !to) return;
+    const [x1, y1, x2, y2] = segs[0];
+    const v1 = t[3] === 'V';
+    const i1 = inset(from, x1, y1, v1);
+    if(i1 > 0.5){
+      if(v1) t[2] = String(y1 + (y1 < from.y + from.h / 2 ? i1 : -i1));
+      else   t[1] = String(x1 + (x1 < from.x + from.w / 2 ? i1 : -i1));
+    }
+    const tip = { ...it.p.tip };
+    const v2 = t[t.length - 2] === 'V';
+    const i2 = inset(to, tip.x, tip.y, v2);
+    if(i2 > 0.5){
+      if(v2) tip.y += tip.y < to.y + to.h / 2 ? i2 : -i2;
+      else   tip.x += tip.x < to.x + to.w / 2 ? i2 : -i2;
+      t[t.length - 1] = String(v2 ? tip.y : tip.x);
+    }
+    it.p = { d: t.join(' '), tip, mid: it.p.mid };
+  });
+}
+/* 行き先の違う線どうしが同じ軌道に乗っていたら、途中の区間を横へずらして離す。
+   行き先が同じ線は、束になって入っていくのが自然なので対象にしない。
+   起点が同じでも行き先が違えば離す。束ねると、途中のどこで分かれるのかが読めない。
    根元と矢先の位置は動かさない。戻り値は、離しきれずに残った重なり
    （レーンを広げれば離せるかどうかの判断に使う）。 */
 const TRACK_SEP = 8;        // 離したあとの線の間隔
@@ -1600,10 +1855,10 @@ const TRACK_LANE_GAP = 5;   // レーンの区切り線から空ける距離
 function separateTracks(items, boxes, bands, dir){
   const list = items.filter(it=> it && it.p).map(it=> ({ it, segs: pathSegmentsOf(it.p.d) }));
   const isV = (s)=> s[0] === s[2];
-  const isFoe = (A, B)=> A !== B && A.it.e.from !== B.it.e.from && A.it.e.to !== B.it.e.to;
+  const isFoe = (A, B)=> A !== B && A.it.e.to !== B.it.e.to;
   list.forEach(A=>{
     A.foes = list.filter(B=> isFoe(A, B));
-    A.kin = list.filter(B=> B !== A && !isFoe(A, B));   // 起点か終点が同じ＝束になってよい線
+    A.kin = list.filter(B=> B !== A && !isFoe(A, B));   // 終点が同じ＝束になってよい線
   });
 
   // 2本が寄り添って走る長さ。ほぼ1本に見える近さ（4px以内）は、間隔が狭いだけのものより重く数える
@@ -1638,10 +1893,37 @@ function separateTracks(items, boxes, bands, dir){
     }));
     return n;
   };
+  // ノードのふちに貼り付いて走る長さ。枠線と1本に見えて、線の行き先が追えない
+  const hugging = (segs)=>{
+    let t = 0;
+    for(let i = 1; i < segs.length - 1; i++){
+      const s = segs[i], ax = isV(s) ? 0 : 1, al = 1 - ax;
+      const a0 = Math.min(s[al], s[al + 2]), a1 = Math.max(s[al], s[al + 2]);
+      for(const b of boxes){
+        const c0 = ax ? b.y : b.x, c1 = c0 + (ax ? b.h : b.w), e0 = al ? b.y : b.x, e1 = e0 + (al ? b.h : b.w);
+        if(Math.min(Math.abs(s[ax] - c0), Math.abs(s[ax] - c1)) >= 4) continue;
+        const n = Math.min(a1, e1) - Math.max(a0, e0);
+        if(n > 4) t += n;
+      }
+    }
+    return t;
+  };
+  // 自分の端ではない●の名前の裏を通る長さ。名前の箱は線より上に描くので、そこで線が途切れて見える
+  const nameBoxes = boxes.map(b=> ({ id: b.node.id, box: dotNameBox(b) })).filter(q=> q.box)
+    .map(({ id, box })=> ({ id, box: { x: box.x - 4, y: box.y - 4, w: box.w + 8, h: box.h + 8 } }));   // ふちにも触れさせない
+  const veiled = (A, segs)=>{
+    let t = 0;
+    for(const { id, box } of nameBoxes){
+      if(id === A.it.e.from || id === A.it.e.to) continue;
+      for(const s of segs) if(segHitsBox(s[0], s[1], s[2], s[3], box)) t += isV(s) ? box.h : box.w;
+    }
+    return t;
+  };
   const foeClash = (A, segs)=> A.foes.reduce((t, B)=> t + clash(segs, B.segs), 0);
   // 重なりを減らすのが第一、交差を増やさないのが第二。limit 以上と分かった時点で打ち切る
   const costOf = (A, segs, limit)=>{
-    let c = 0;
+    let c = (hugging(segs) + veiled(A, segs)) * 10;
+    if(c >= limit) return c;
     for(const B of A.foes){ c += clash(segs, B.segs) * 10; if(c >= limit) return c; }
     for(const B of A.kin){ c += clash(segs, B.segs, true) * 5; if(c >= limit) return c; }
     for(const B of list){ if(B !== A) c += crossings(segs, B.segs) * 4; if(c >= limit) return c; }
@@ -1687,7 +1969,7 @@ function separateTracks(items, boxes, bands, dir){
     list.forEach(A=>{
       // 動かすのは、重なっている線と、束の相手が動いて半端にずれた線だけ
       if(A.segs.length < 3) return;
-      if(!foeClash(A, A.segs) && !A.kin.some(B=> B.moved && clash(A.segs, B.segs, true))) return;
+      if(!foeClash(A, A.segs) && !hugging(A.segs) && !veiled(A, A.segs) && !A.kin.some(B=> B.moved && clash(A.segs, B.segs, true))) return;
       let best = null, bestCost = costOf(A, A.segs, Infinity) - 1;
       const consider = (segs, off)=>{
         const c = costOf(A, segs, bestCost) + Math.abs(off) * 0.2;   // 同点なら動きの小さい方
@@ -1703,7 +1985,7 @@ function separateTracks(items, boxes, bands, dir){
       for(let k = 1; k < A.segs.length - 1; k++) if(segLength(A.segs[k]) > 1) ks.push(k);
       ks.forEach(k=> eachShift(A.segs, k, 2, 40, 1, consider));
       // 1区間だけでは離せないときに限り、2区間を同時に動かす（粗い刻みで探す）
-      if(foeClash(A, best || A.segs)){
+      if(foeClash(A, best || A.segs) || hugging(best || A.segs) || veiled(A, best || A.segs)){
         ks.forEach((k, i)=> ks.slice(i + 1).forEach(k2=>
           eachShift(A.segs, k, 4, 28, 4, (n, o1)=>
             eachShift(n, k2, 4, 28, 4, (n2, o2)=> consider(n2, Math.abs(o1) + Math.abs(o2))))));
@@ -1733,6 +2015,10 @@ function separateTracks(items, boxes, bands, dir){
     const n = clash([s], B.segs);
     if(n) left.push({ seg: s, len: n });
   })));
+  list.forEach(A=> A.segs.forEach((s, i)=>{
+    const n = i && i < A.segs.length - 1 ? hugging([s, s, s]) : 0;
+    if(n) left.push({ seg: s, len: n });
+  }));
   return left;
 }
 /* 経路(d)を線分の配列に分解する。重なり検出に使う。 */
@@ -1907,15 +2193,20 @@ function drawSvg(state, lanePad, report, laneLead){
     // 各試行を「貫通なし」を最優先、「線の重なりなし」を次点にスコアリングして最良のものを採用する。
     // 単に重なりが無いことだけを基準にすると、貫通しているのにたまたま他の線と重ならない
     // 経路を選んでしまうことがあるため（要求3が要求4より優先）。
+    // 自分の両端のノードも、根元と矢先の区間のほかは通らない（裏へ戻ってから反対側に出る線になるため）
+    const hits = (d)=> pathHitsBoxes(d, obst) || pathSegmentsOf(d).slice(1, -1)
+      .some(s=> segHitsBox(s[0], s[1], s[2], s[3], a) || segHitsBox(s[0], s[1], s[2], s[3], b));
     let best = null, bestScore = -1;
     for(let attempt = 0; attempt < 6 && bestScore < 3; attempt++){
       let p = port ? cornerRoute(a, b, lay.dir, port, attempt, ctx) : linkPath(a, b, lay.dir, attempt, ctx);
       // 要求3: ノードを貫くなら、チャネルへ逃がして迂回する
-      if(pathHitsBoxes(p.d, obst)){
-        const dp = detourRoute(a, b, lay.dir, obst, attempt, ctx);
+      if(hits(p.d)){
+        let dp = detourRoute(a, b, lay.dir, obst, attempt, ctx);
+        if(!dp || hits(dp.d)) dp = channelRoute(a, b, lay.dir, obst, attempt, ctx) || dp;
         if(dp) p = dp;
       }
-      const stillHits = pathHitsBoxes(p.d, obst);
+      p = stopBelowName(p, b, attempt * 8);
+      const stillHits = hits(p.d);
       // 重なり判定からは前後1区間ずつ外す。
       // 最初の区間（根元）は、重なっていれば spreadRoot が後で辺に沿ってずらすので数えない。
       // ここで数えると、本当に離したい途中の区間を見つける前に点数が頭打ちになってしまう。
@@ -1945,15 +2236,25 @@ function drawSvg(state, lanePad, report, laneLead){
   };
   const CROSS_OUT = lay.dir === 'TB' ? 'right' : 'bottom';
   const crossUsed = new Set();
-  buildRoutes(()=> false).forEach(item=>{
-    if(!item) return;
-    if(exitSideOf(lay.boxById.get(item.e.from), item.p.d) === CROSS_OUT) crossUsed.add(item.e.from);
-  });
-  const linkRenders = buildRoutes((id)=> !crossUsed.has(id));
+  // 2回目で入り方が変わると、迂回していた線の出口まで変わることがある。出口に使う辺が
+  // 増えなくなるまで引き直さないと、同じ点から線が出て、同じ点へ別の線が入ってしまう。
+  let linkRenders = buildRoutes(()=> false);
+  for(let n = 0; n < 4; n++){
+    const before = crossUsed.size;
+    linkRenders.forEach(item=>{
+      if(!item) return;
+      if(exitSideOf(lay.boxById.get(item.e.from), item.p.d) === CROSS_OUT) crossUsed.add(item.e.from);
+    });
+    if(n && crossUsed.size === before) break;
+    linkRenders = buildRoutes((id)=> !crossUsed.has(id));
+  }
   // 同じノードの同じ辺から出る線の根元を、辺に沿って等間隔に並べ直す（要求5）
   spreadRoots(linkRenders, lay.boxById);
-  // 起点も終点も違う線が重なっていたら離す
+  // 1つの辺から何本も出る線を、行き先の近い順に入れ子に並べる
+  nestFan(linkRenders, lay.boxById, lay.boxes, lay.laneBands, lay.dir);
+  // 行き先の違う線が重なっていたら離す
   const leftover = separateTracks(linkRenders, lay.boxes, lay.laneBands, lay.dir);
+  snapToShapes(linkRenders, lay.boxById);
   if(report){
     report.clash = leftover.reduce((t, q)=> t + q.len, 0);
     report.clashLanes = new Set();   // 奥側を広げたいレーン
@@ -1998,7 +2299,28 @@ function drawSvg(state, lanePad, report, laneLead){
     const segsOf = new Map();
     linkRenders.forEach(item=>{ if(item) segsOf.set(item.i, pathSegmentsOf(item.p.d)); });
     const placedBoxes = [];
-    const nodeBoxes = lay.boxes.map(b=> ({ x:b.x, y:b.y, w:b.w, h:b.h }));
+    // 箱の中（ふちの外4pxまで）に入る折れ曲がりの数
+    const bendsIn = (box, paths)=>{
+      let t = 0;
+      for(const g of paths) for(let k = 1; k < g.length; k++){
+        const s = g[k];
+        if(s[0] > box.x - 4 && s[0] < box.x + box.w + 4 && s[1] > box.y - 4 && s[1] < box.y + box.h + 4
+          && segLength(s) > 1 && segLength(g[k - 1]) > 1) t++;
+      }
+      return t;
+    };
+    // 箱から線までの、いちばん近い距離
+    const gapTo = (box, segs)=>{
+      let m = Infinity;
+      for(const [x1, y1, x2, y2] of segs){
+        const dx = Math.max(0, box.x - Math.max(x1, x2), Math.min(x1, x2) - box.x - box.w);
+        const dy = Math.max(0, box.y - Math.max(y1, y2), Math.min(y1, y2) - box.y - box.h);
+        m = Math.min(m, dx * dx + dy * dy);
+      }
+      return Math.sqrt(m);
+    };
+    // ●の名前も避ける。名前の箱は最後に描くので、重なるとラベルの方が隠れて読めなくなる
+    const nodeBoxes = lay.boxes.map(b=> ({ x:b.x, y:b.y, w:b.w, h:b.h })).concat(lay.boxes.map(dotNameBox).filter(Boolean));
     linkRenders.forEach(item=>{
       if(!item || !item.e.label) return;
       const others = [];
@@ -2082,6 +2404,48 @@ function drawSvg(state, lanePad, report, laneLead){
         const o = laneOverflow(cand);
         if(o < bestOver){ bestOver = o; mid = cand; }
         if(!o) break;
+      }
+      /* 空きが無いとき、折れ曲がりに載るとき、線から離れたときは、近くをもっと細かく探して
+         いちばん害の少ない所に置く。折れ曲がりが隠れると、その線がどこへ向かうのか読めなくなる。
+         数字は「何を何より避けるか」の重み。図形と文字 > ほかの線の折れ曲がりと矢じり >
+         ほかの線の途中 > ほかの線のものに見える所とレーンの外 > 自分の折れ曲がり > 線からの距離。 */
+      {
+        const own = segsOf.get(item.i) || [], fits = !!mid && !bestOver;
+        const otherPaths = linkRenders.filter(o=> o && o.i !== item.i).map(o=> segsOf.get(o.i) || []);
+        const tips = linkRenders.filter(Boolean).map(o=> o.p.tip);
+        // 計算の軽い項から足し、いまの最良（limit）を超えた時点で打ち切る
+        const harm = (c, limit)=>{
+          const box = labelBoxOf(c, item.e.label);
+          const gap = gapTo(box, own), over = laneOverflow(c);
+          // 帯に収まる場所があったのなら、なるべく帯の外へ出さない（出すとレーンが広がり、図が大きくなる）
+          let h = (gap > 0 ? 6 : 0) + 4 * gap + over * 0.5 + (over > 0.01 && fits ? 30 : 0) + 12 * bendsIn(box, [own]);
+          if(h >= limit) return h;
+          const core = { x: box.x + 2, y: box.y + 2, w: box.w - 4, h: box.h - 4 };
+          for(const b of nodeBoxes) if(overlaps(core, b)) h += 200;
+          for(const b of placedBoxes) if(overlaps(core, b)) h += 200;
+          if(h >= limit) return h;
+          for(const t of tips) if(t.x > box.x - 8 && t.x < box.x + box.w + 8 && t.y > box.y - 2 && t.y < box.y + box.h + 2) h += 60;
+          for(const [x1, y1, x2, y2] of others) if(segHitsBox(x1, y1, x2, y2, box)) h += 40;
+          if(h >= limit) return h;
+          if(gap > 0 && gapTo(box, others) < gap + 3) h += 30;
+          return h + 60 * bendsIn(box, otherPaths);
+        };
+        const nearby = function*(){
+          yield* candidates();
+          for(const [x1, y1, x2, y2] of own){
+            const n = Math.ceil((Math.abs(x2 - x1) + Math.abs(y2 - y1)) / 6);
+            const side = y1 === y2 ? 13 : labelPixelWidth(item.e.label) / 2 + 4;
+            for(let k = 0; k <= n; k++) for(const off of [0, side, -side]){
+              const x = x1 + (x2 - x1) * k / n, y = y1 + (y2 - y1) * k / n;
+              yield y1 === y2 ? { x, y: y + off } : { x: x + off, y };
+            }
+          }
+        };
+        let least = mid ? harm(mid, Infinity) : Infinity;
+        if(least >= 6) for(const c of nearby()){
+          const h = harm(c, least);
+          if(h < least - 0.01){ least = h; mid = c; }
+        }
       }
       if(!mid) mid = item.p.mid;
       if(mid){
@@ -2241,12 +2605,17 @@ function drawSvg(state, lanePad, report, laneLead){
     out.push(`<path class="sl-hit" d="${p.d}" fill="none" stroke="transparent" stroke-width="14" data-pick="link" data-idx="${i}"></path>`);
     out.push(`<path d="${shown}" fill="none" stroke="${esc(stroke)}" stroke-width="${thick ? 3 : 1.6}"${dash} stroke-linecap="round" stroke-linejoin="round" data-pick="link" data-idx="${i}"></path>`);
     out.push(arrowHead(p.tip, stroke, thick));
+    out.push(`</g>`);
+  });
+  // ラベルは全部の線を引いてから置く。線と一緒に描くと、後から引いた線が文字の上を通ることがある
+  linkRenders.forEach(item=>{
+    if(!item) return;
+    const { e, i, p } = item;
     if(e.label){
       const tw = labelPixelWidth(e.label);
       out.push(`<rect x="${p.mid.x - tw/2}" y="${p.mid.y - 9}" width="${tw}" height="18" rx="4" fill="#FFFFFF" stroke="${esc(e.color || '#D3E1EF')}" data-pick="link" data-idx="${i}"></rect>`);
       out.push(`<text x="${p.mid.x}" y="${p.mid.y + 4}" text-anchor="middle" font-size="11" fill="#3C516C" data-pick="link" data-idx="${i}">${esc(e.label)}</text>`);
     }
-    out.push(`</g>`);
   });
 
   // 図形
@@ -2323,7 +2692,7 @@ function renderTo(target, code){
 }
 
 return {
-  VERSION: '1.5.1',
+  VERSION: '1.5.2',
   SHAPES,
   LINK_STYLES,
   LINK_COLOR,
